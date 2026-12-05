@@ -44,6 +44,50 @@ SHOCKS = {  # counterfactual sensitivity presets (NOT causal estimates)
     "stagflation": {"gdp_growth_pct": -2.0, "inflation_pct": +8.0, "unemployment_pct": +2.0},
     "severe_stress": {"gdp_growth_pct": -15.0, "inflation_pct": +12.0, "central_gov_debt_pct_gdp": +35.0},
 }
+# (min, max, min_exclusive) domain validation for user-supplied overrides
+FEATURE_BOUNDS: dict[str, tuple[float | None, float | None, bool]] = {
+    "log_gdp": (0.0, None, True),
+    "log_pop": (0.0, None, True),
+    "gdp_per_capita_usd": (0.0, None, True),
+    "gdp_growth_pct": (-100.0, None, False),
+    "inflation_pct": (-100.0, None, False),
+    "urban_pop_pct": (0.0, 100.0, False),
+    "pop_65plus_pct": (0.0, 100.0, False),
+    "pop_0_14_pct": (0.0, 100.0, False),
+    "tax_revenue_pct_gdp": (0.0, None, False),
+    "central_gov_debt_pct_gdp": (0.0, None, False),
+    "total_expense_pct_gdp": (0.0, None, False),
+    "unemployment_pct": (0.0, 100.0, False),
+    "life_expectancy": (0.0, 120.0, True),
+    "under5_mortality": (0.0, 1000.0, False),
+    "internet_users_pct": (0.0, 100.0, False),
+    "electricity_access_pct": (0.0, 100.0, False),
+    "basic_water_access_pct": (0.0, 100.0, False),
+    "co2_per_capita_t": (0.0, None, False),
+    "agri_value_added_pct_gdp": (0.0, 100.0, False),
+    "industry_value_added_pct_gdp": (0.0, 100.0, False),
+    "trade_pct_gdp": (0.0, None, False),
+    "gov_effectiveness_wgi": (-2.5, 2.5, False),
+    "control_corruption_wgi": (-2.5, 2.5, False),
+    "rule_of_law_wgi": (-2.5, 2.5, False),
+    "regulatory_quality_wgi": (-2.5, 2.5, False),
+}
+
+
+def _validate_override(feature: str, value: float) -> float:
+    """Validate and coerce a single feature override."""
+    if feature not in FEATURES:
+        raise ValueError(f"Unknown feature '{feature}'.")
+    val = float(value)
+    if not np.isfinite(val):
+        raise ValueError(f"Override for '{feature}' must be finite.")
+    lo, hi, lo_excl = FEATURE_BOUNDS[feature]
+    if lo is not None and (val <= lo if lo_excl else val < lo):
+        op = ">" if lo_excl else ">="
+        raise ValueError(f"Override for '{feature}' must be {op} {lo}.")
+    if hi is not None and val > hi:
+        raise ValueError(f"Override for '{feature}' must be <= {hi}.")
+    return val
 
 
 import json as _json
@@ -181,20 +225,18 @@ def bounded_projection(p: np.ndarray, lo: np.ndarray, hi: np.ndarray, total: flo
 
 def recommend(b: V2Bundle, iso3: str, year: int | None, overrides: dict[str, float], shock: str | None, lime_sector: str | None,
               top_k: int = 5, total_budget_usd: float | None = None) -> dict:
+    if total_budget_usd is not None and (not np.isfinite(total_budget_usd) or total_budget_usd <= 0):
+        raise ValueError("total_budget_usd must be positive.")
     rows = b.master[b.master.iso3 == iso3.upper()]
     if rows.empty:
         raise KeyError(f"Unknown economy '{iso3}'.")
     row = rows[rows.year == year].iloc[0] if year is not None and (rows.year == year).any() else rows.sort_values("year").iloc[-1]
     feats = row[FEATURES].astype(float).copy()
     for k, v in overrides.items():
-        if k not in FEATURES:
-            raise ValueError(f"Unknown feature '{k}'.")
-        feats[k] = float(v)
+        feats[k] = _validate_override(k, v)
     if shock:
         for k, dv in SHOCKS[shock].items():
             feats[k] = feats[k] + dv
-        if "gdp_growth_pct" in SHOCKS[shock]:
-            pass
     x = pd.DataFrame([feats.values], columns=FEATURES)
     xgb_raw = np.array([float(b.models[c].predict(x)[0]) for c in b.components])
     stacked = stack_predict(b, x, str(row.get("income_group")) if "income_group" in row else None)
@@ -213,7 +255,7 @@ def recommend(b: V2Bundle, iso3: str, year: int | None, overrides: dict[str, flo
         order = np.argsort(-np.abs(sv))[:top_k]
         comps.append({"component": c, "sdg": b.sdg.get(c, []), "label": DIVISION_NAMES.get(c, c), "recommended_share_pct": float(alloc[j]), "raw_model_share_pct": float(raw[j]), "xgboost_member_share_pct": float(xgb_raw[j]),
                       "last_observed_share_pct": None if last_obs is None else last_obs[c],
-                      "top_shap": [{"feature": FEATURES[i], "feature_value": float(x.iloc[0, i]), "shap_pp": float(sv[i])} for i in order]})
+                      "top_shap": [{"feature": FEATURES[i], "feature_value": None if np.isnan(x.iloc[0, i]) else float(x.iloc[0, i]), "shap_pp": float(sv[i])} for i in order]})
     # applicability: how far is this economy's feature vector from its 5 nearest TRAINING economies (standardised), vs. the training economies themselves
     xf = np.where(np.isnan(x.values[0]), b.train_X.median().values, x.values[0])
     zz = ((xf - b.app_mu) / b.app_sd)[None, :] - b.app_ref
@@ -222,13 +264,16 @@ def recommend(b: V2Bundle, iso3: str, year: int | None, overrides: dict[str, flo
     pct = float((b.app_loo < nov).mean() * 100)
     applicability = {"novelty_score": nov, "percentile_among_training_economies": pct,
                      "status": "typical" if pct < 75 else ("unusual - treat with caution" if pct < 95 else "outside typical training range - recommendation is an extrapolation")}
-    gdp_usd = float(10 ** x.iloc[0]["log_gdp"])
+    raw_log_gdp = x.iloc[0]["log_gdp"]
+    gdp_usd = float(10 ** raw_log_gdp) if np.isfinite(raw_log_gdp) else None
     pred_total_pct_gdp = float(b.total_model.predict(x)[0])
-    total_info = {"predicted_total_expenditure_pct_gdp": pred_total_pct_gdp, "gdp_usd": gdp_usd, "implied_total_usd": pred_total_pct_gdp / 100 * gdp_usd,
-                  "used_total_usd": float(total_budget_usd) if total_budget_usd else pred_total_pct_gdp / 100 * gdp_usd,
+    implied_total = (pred_total_pct_gdp / 100 * gdp_usd) if gdp_usd is not None else None
+    used_total = float(total_budget_usd) if total_budget_usd else implied_total
+    total_info = {"predicted_total_expenditure_pct_gdp": pred_total_pct_gdp, "gdp_usd": gdp_usd, "implied_total_usd": implied_total,
+                  "used_total_usd": used_total,
                   "source": "user-supplied" if total_budget_usd else "model estimate (ridge trained on general-government totals of 30 OECD/EU economies (716 country-years); leave-country-out MAE 3.8 pp of GDP, against 5.6 pp for the group mean; the 1.8 pp figure in the paper is for a delta model with history that this API does not serve) - treat as indicative"}
     for c_ in comps:
-        c_["amount_usd"] = c_["recommended_share_pct"] / 100 * total_info["used_total_usd"]
+        c_["amount_usd"] = (c_["recommended_share_pct"] / 100 * used_total) if used_total is not None else None
     # intervals (conformal-style, from out-of-fold residuals of the stack) and similar-economy explanation
     conf = b.stack.get("conformal") if stacked is not None and b.stack else None
     grp = str(row.get("income_group")) if "income_group" in row else None
@@ -262,13 +307,14 @@ def recommend(b: V2Bundle, iso3: str, year: int | None, overrides: dict[str, flo
         Xf = np.where(np.isnan(Xtr), med, Xtr)
         ex = LimeTabularExplainer(Xf, feature_names=FEATURES, mode="regression", discretize_continuous=False, random_state=0)
         mdl = b.models[lime_sector]
-        e = ex.explain_instance(np.where(np.isnan(x.values[0]), med, x.values[0]), lambda a: mdl.predict(pd.DataFrame(a, columns=FEATURES)),
+        x_lime = np.where(np.isnan(x.values[0]), med, x.values[0])
+        e = ex.explain_instance(x_lime, lambda a: mdl.predict(pd.DataFrame(a, columns=FEATURES)),
                                 num_features=len(FEATURES), num_samples=1500)
         sd = Xf.std(0)
         sd[sd == 0] = 1
         mu = Xf.mean(0)
         w = dict(e.local_exp[list(e.local_exp)[0]])
         out["lime"] = {"sector": lime_sector, "local_r2": float(e.score),
-                       "features": sorted([{"feature": FEATURES[j], "weight_per_sd": float(v), "contribution_pp": float(v * (x.values[0][j] - mu[j]) / sd[j])}
+                       "features": sorted([{"feature": FEATURES[j], "weight_per_sd": float(v), "contribution_pp": float(v * (x_lime[j] - mu[j]) / sd[j])}
                                            for j, v in w.items()], key=lambda r: -abs(r["contribution_pp"]))[:10]}
     return out

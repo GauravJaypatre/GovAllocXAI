@@ -48,6 +48,47 @@ async function getStatic(path) {
 
 export const getEconomies = async (opts) => (await getStatic("economies.json")) || request("/v2/economies", {}, opts);
 
+const PRESET_SPECS = [
+  {
+    file: "presets/preset1_IND.json",
+    iso3: "IND",
+    panel: "cofog10",
+    totalBudgetUsd: 450000000000,
+    overrides: {
+      gdp_growth_pct: 7.8, inflation_pct: 5.1, unemployment_pct: 4.2, pop_65plus_pct: 6.9,
+      pop_0_14_pct: 25.5, tax_revenue_pct_gdp: 18.5, central_gov_debt_pct_gdp: 56.0,
+      urban_pop_pct: 36.0, trade_pct_gdp: 48.0, internet_users_pct: 55.0,
+    },
+  },
+  {
+    file: "presets/preset2_DEU.json",
+    iso3: "DEU",
+    panel: "cofog16",
+    totalBudgetUsd: 650000000000,
+    overrides: {
+      gdp_growth_pct: 1.3, inflation_pct: 2.2, unemployment_pct: 3.6, pop_65plus_pct: 22.8,
+      pop_0_14_pct: 13.8, tax_revenue_pct_gdp: 39.5, central_gov_debt_pct_gdp: 66.0,
+      life_expectancy: 81.2, urban_pop_pct: 77.5, gov_effectiveness_wgi: 1.6, rule_of_law_wgi: 1.5,
+    },
+  },
+  {
+    file: "presets/preset3_BRA.json",
+    iso3: "BRA",
+    panel: "cofog10",
+    totalBudgetUsd: 320000000000,
+    overrides: {
+      gdp_growth_pct: -0.5, inflation_pct: 8.5, unemployment_pct: 8.8, central_gov_debt_pct_gdp: 88.0,
+      tax_revenue_pct_gdp: 31.0, pop_65plus_pct: 10.2, pop_0_14_pct: 20.1,
+      industry_value_added_pct_gdp: 24.0, agri_value_added_pct_gdp: 6.5, urban_pop_pct: 87.0,
+    },
+  },
+];
+
+function sameOverrides(a = {}, b = {}) {
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && a[k] === b[k]);
+}
+
 /** POST /api/v2/recommend */
 export async function recommendBudget({ iso3, year, panel = "cofog10", shock, overrides, limeSector, totalBudgetUsd }, opts) {
   const isDefault = !year && !shock && !limeSector && !totalBudgetUsd && !(overrides && Object.keys(overrides).length);
@@ -58,17 +99,11 @@ export async function recommendBudget({ iso3, year, panel = "cofog10", shock, ov
 
   // Precomputed Evaluator Presets for zero-latency, fail-safe live presentations
   if (!year && !shock && !limeSector) {
-    if (iso3 === "IND" && totalBudgetUsd === 450000000000 && overrides?.gdp_growth_pct === 7.8) {
-      const p1 = await getStatic("presets/preset1_IND.json");
-      if (p1) return p1;
-    }
-    if (iso3 === "DEU" && totalBudgetUsd === 650000000000 && overrides?.gdp_growth_pct === 1.3) {
-      const p2 = await getStatic("presets/preset2_DEU.json");
-      if (p2) return p2;
-    }
-    if (iso3 === "BRA" && totalBudgetUsd === 320000000000 && overrides?.gdp_growth_pct === -0.5) {
-      const p3 = await getStatic("presets/preset3_BRA.json");
-      if (p3) return p3;
+    for (const p of PRESET_SPECS) {
+      if (iso3 === p.iso3 && panel === p.panel && totalBudgetUsd === p.totalBudgetUsd && sameOverrides(overrides, p.overrides)) {
+        const hit = await getStatic(p.file);
+        if (hit) return hit;
+      }
     }
   }
 

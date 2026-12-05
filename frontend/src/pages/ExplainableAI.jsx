@@ -37,7 +37,7 @@ export default function ExplainableAI() {
   const current = components.find((c) => c.component === comp) || components[0];
   const shap = (current?.top_shap || []).map((s) => ({
     ...s,
-    label: `${s.feature} = ${Number(s.feature_value).toFixed(2)}`,
+    label: `${s.feature} = ${s.feature_value == null ? "n/a" : Number(s.feature_value).toFixed(2)}`,
   }));
   const limeOk = data?.lime && data.lime.sector === current?.component;
 

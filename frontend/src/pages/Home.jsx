@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Sparkles, ChevronDown, ArrowUp, ArrowDown, Minus, ShieldCheck, Users, BookOpen, PieChart as PieIcon, Wallet, GitCompareArrows, Info } from "lucide-react";
+import { Sparkles, ChevronDown, ArrowUp, ArrowDown, Minus, ShieldCheck, Users, BookOpen, PieChart as PieIcon, Wallet, GitCompareArrows, Info, AlertCircle, SlidersHorizontal } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell, ReferenceLine } from "recharts";
 import Header from "../components/Header";
 import KPICard from "../components/KPICard";
@@ -11,6 +11,7 @@ import { getEconomies, getHealth, SHOCK_LABELS } from "../services/api";
 import { friendly, PALETTE } from "../data/glossary";
 import { SDG_INFO } from "../data/sdg";
 import { useSharedResult } from "../state/ResultContext";
+import { ADDITIONAL_INDICATOR_FIELDS, EMPTY_ADDITIONAL_INPUTS, buildOverridesAndValidate, formatOverrideSummary } from "../utils/overrides";
 
 const inp = "w-full bg-navy-900 border border-white/10 rounded-xl px-4 py-3 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/40";
 
@@ -57,6 +58,12 @@ export default function Home() {
   const [customRuleLaw, setCustomRuleLaw] = useState("");
   const [customCorruption, setCustomCorruption] = useState("");
 
+  // Additional indicators (collapsed by default, remaining 8 model features)
+  const [showAdditional, setShowAdditional] = useState(false);
+  const [additional, setAdditional] = useState(EMPTY_ADDITIONAL_INPUTS);
+  const [validationErrors, setValidationErrors] = useState([]);
+  const [fieldErrors, setFieldErrors] = useState({});
+
   const [sort, setSort] = useState({ key: "rec", dir: -1 });
   const { data, loading, warming, error, run, setWarming } = useRecommendation();
   const { setShared } = useSharedResult();
@@ -74,28 +81,37 @@ export default function Home() {
   const eco = economies.find((e) => e.iso3 === iso3);
   const panel = detail === "auto" ? (eco?.has_official_cofog_history ? "cofog16" : "cofog10") : detail;
 
-  const getOverrides = () => {
-    const ov = {};
-    if (customGdpGrowth.trim() !== "") ov.gdp_growth_pct = Number(customGdpGrowth);
-    if (customInflation.trim() !== "") ov.inflation_pct = Number(customInflation);
-    if (customUnemployment.trim() !== "") ov.unemployment_pct = Number(customUnemployment);
-    if (customTaxRevenue.trim() !== "") ov.tax_revenue_pct_gdp = Number(customTaxRevenue);
-    if (customDebt.trim() !== "") ov.central_gov_debt_pct_gdp = Number(customDebt);
-    if (customExpense.trim() !== "") ov.total_expense_pct_gdp = Number(customExpense);
-    if (customTrade.trim() !== "") ov.trade_pct_gdp = Number(customTrade);
+  const getAllInputs = () => ({
+    gdp_growth_pct: customGdpGrowth,
+    inflation_pct: customInflation,
+    unemployment_pct: customUnemployment,
+    tax_revenue_pct_gdp: customTaxRevenue,
+    central_gov_debt_pct_gdp: customDebt,
+    total_expense_pct_gdp: customExpense,
+    trade_pct_gdp: customTrade,
+    pop_65plus_pct: customPop65,
+    pop_0_14_pct: customPop014,
+    urban_pop_pct: customUrban,
+    life_expectancy: customLifeExp,
+    internet_users_pct: customInternet,
+    agri_value_added_pct_gdp: customAgri,
+    industry_value_added_pct_gdp: customIndustry,
+    gov_effectiveness_wgi: customGovEff,
+    rule_of_law_wgi: customRuleLaw,
+    control_corruption_wgi: customCorruption,
+    ...additional,
+  });
 
-    if (customPop65.trim() !== "") ov.pop_65plus_pct = Number(customPop65);
-    if (customPop014.trim() !== "") ov.pop_0_14_pct = Number(customPop014);
-    if (customUrban.trim() !== "") ov.urban_pop_pct = Number(customUrban);
-    if (customLifeExp.trim() !== "") ov.life_expectancy = Number(customLifeExp);
-    if (customInternet.trim() !== "") ov.internet_users_pct = Number(customInternet);
+  const clearValidation = () => {
+    if (validationErrors.length) {
+      setValidationErrors([]);
+      setFieldErrors({});
+    }
+  };
 
-    if (customAgri.trim() !== "") ov.agri_value_added_pct_gdp = Number(customAgri);
-    if (customIndustry.trim() !== "") ov.industry_value_added_pct_gdp = Number(customIndustry);
-    if (customGovEff.trim() !== "") ov.gov_effectiveness_wgi = Number(customGovEff);
-    if (customRuleLaw.trim() !== "") ov.rule_of_law_wgi = Number(customRuleLaw);
-    if (customCorruption.trim() !== "") ov.control_corruption_wgi = Number(customCorruption);
-    return ov;
+  const setAdditionalField = (inputKey, val) => {
+    clearValidation();
+    setAdditional((prev) => ({ ...prev, [inputKey]: val }));
   };
 
   const clearManual = () => {
@@ -116,21 +132,32 @@ export default function Home() {
     setCustomGovEff("");
     setCustomRuleLaw("");
     setCustomCorruption("");
+    setAdditional(EMPTY_ADDITIONAL_INPUTS);
     setBudget("");
     setShock("");
     setYear("");
+    setValidationErrors([]);
+    setFieldErrors({});
   };
 
   const submit = () => {
+    const validated = buildOverridesAndValidate(getAllInputs(), { year, budget });
+    if (!validated.isValid) {
+      setValidationErrors(validated.errors);
+      setFieldErrors(validated.fieldErrors);
+      return;
+    }
+    setValidationErrors([]);
+    setFieldErrors({});
     setComp("");
-    const ov = getOverrides();
+    setUseLime(false);
     run({
       iso3,
       panel,
       shock: shock || undefined,
-      year: year || undefined,
-      overrides: Object.keys(ov).length ? ov : undefined,
-      totalBudgetUsd: budget ? Number(budget) : undefined,
+      year: validated.year,
+      overrides: Object.keys(validated.overrides).length ? validated.overrides : undefined,
+      totalBudgetUsd: validated.totalBudgetUsd,
     });
   };
 
@@ -202,7 +229,10 @@ export default function Home() {
   const top = [...rows].sort((a, b) => b.rec - a.rec)[0];
   const sim = similarity(data?.applicability);
   const sel = rows.find((r) => r.key === comp) || (hasObs ? [...rows].sort((a, b) => Math.abs(b.diff) - Math.abs(a.diff))[0] : top);
-  const shapData = (sel?.shap || []).map((s) => ({ label: `${friendly(s.feature)} (${Number(s.feature_value).toFixed(1)})`, v: Number(s.shap_pp.toFixed(2)) }));
+  const shapData = (sel?.shap || []).map((s) => ({
+    label: `${friendly(s.feature)} (${s.feature_value == null ? "n/a" : Number(s.feature_value).toFixed(1)})`,
+    v: Number(s.shap_pp.toFixed(2)),
+  }));
 
   const peerBars = useMemo(() => {
     const peers = data?.similar_economies || [];
@@ -212,6 +242,10 @@ export default function Home() {
       name: r.name, rec: r.rec, peer: Number((peers.reduce((s, p) => s + p.weight * (p.shares_pct?.[r.key] ?? 0), 0) / wsum).toFixed(2)),
     }));
   }, [data, rows]);
+
+  const additionalEnteredCount = ADDITIONAL_INDICATOR_FIELDS.filter((f) => additional[f.inputKey].trim() !== "").length;
+  const overrideEntries = Object.entries(data?.overrides || {});
+  const isWhatIf = overrideEntries.length > 0 || Boolean(data?.shock);
 
   const sorted = useMemo(() => [...rows].sort((a, b) => {
     const va = a[sort.key] ?? -Infinity, vb = b[sort.key] ?? -Infinity;
@@ -301,7 +335,7 @@ export default function Home() {
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <label className="text-xs text-slate-400 space-y-1.5">
                 Year of indicators
-                <input className={inp} placeholder="latest" inputMode="numeric" value={year} onChange={(e) => setYear(e.target.value)} />
+                <input className={`${inp} ${fieldErrors.year ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="latest" inputMode="numeric" value={year} onChange={(e) => { clearValidation(); setYear(e.target.value); }} />
               </label>
               <label className="text-xs text-slate-400 space-y-1.5">
                 Level of detail
@@ -322,7 +356,7 @@ export default function Home() {
               </label>
               <label className="text-xs text-slate-400 space-y-1.5">
                 Your total budget (US$)
-                <input className={inp} placeholder="model estimate (e.g. 450000000000)" inputMode="decimal" value={budget} onChange={(e) => setBudget(e.target.value)} />
+                <input className={`${inp} ${fieldErrors.budget ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="model estimate (e.g. 450000000000)" inputMode="decimal" value={budget} onChange={(e) => { clearValidation(); setBudget(e.target.value); }} />
               </label>
             </div>
 
@@ -333,7 +367,7 @@ export default function Home() {
                   <span className="text-xs font-semibold text-white">Manual Policy & Indicator Simulation (Custom Overrides)</span>
                   <p className="text-[11px] text-slate-400">All fields are optional. Leave blank to retain the country's official empirical values.</p>
                 </div>
-                <span className="text-[11px] text-cyan-400 font-medium">17 Macro, Demographic & Governance Inputs</span>
+                <span className="text-[11px] text-cyan-400 font-medium">17 Core + 8 Additional Model Inputs</span>
               </div>
 
               {/* Group 1: Macroeconomic & Fiscal Indicators */}
@@ -342,31 +376,31 @@ export default function Home() {
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-7 gap-2.5">
                   <label className="text-[11px] text-slate-400 space-y-1">
                     GDP growth (%)
-                    <input className={inp} placeholder="e.g. 7.8" inputMode="decimal" value={customGdpGrowth} onChange={(e) => setCustomGdpGrowth(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.gdp_growth_pct ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 7.8" inputMode="decimal" value={customGdpGrowth} onChange={(e) => { clearValidation(); setCustomGdpGrowth(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Inflation (%)
-                    <input className={inp} placeholder="e.g. 5.1" inputMode="decimal" value={customInflation} onChange={(e) => setCustomInflation(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.inflation_pct ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 5.1" inputMode="decimal" value={customInflation} onChange={(e) => { clearValidation(); setCustomInflation(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Unemployment (%)
-                    <input className={inp} placeholder="e.g. 4.2" inputMode="decimal" value={customUnemployment} onChange={(e) => setCustomUnemployment(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.unemployment_pct ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 4.2" inputMode="decimal" value={customUnemployment} onChange={(e) => { clearValidation(); setCustomUnemployment(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Tax revenue (% GDP)
-                    <input className={inp} placeholder="e.g. 18.5" inputMode="decimal" value={customTaxRevenue} onChange={(e) => setCustomTaxRevenue(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.tax_revenue_pct_gdp ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 18.5" inputMode="decimal" value={customTaxRevenue} onChange={(e) => { clearValidation(); setCustomTaxRevenue(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Gov debt (% GDP)
-                    <input className={inp} placeholder="e.g. 56.0" inputMode="decimal" value={customDebt} onChange={(e) => setCustomDebt(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.central_gov_debt_pct_gdp ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 56.0" inputMode="decimal" value={customDebt} onChange={(e) => { clearValidation(); setCustomDebt(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Gov expense (% GDP)
-                    <input className={inp} placeholder="e.g. 28.0" inputMode="decimal" value={customExpense} onChange={(e) => setCustomExpense(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.total_expense_pct_gdp ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 28.0" inputMode="decimal" value={customExpense} onChange={(e) => { clearValidation(); setCustomExpense(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Trade (% GDP)
-                    <input className={inp} placeholder="e.g. 48.0" inputMode="decimal" value={customTrade} onChange={(e) => setCustomTrade(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.trade_pct_gdp ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 48.0" inputMode="decimal" value={customTrade} onChange={(e) => { clearValidation(); setCustomTrade(e.target.value); }} />
                   </label>
                 </div>
               </div>
@@ -377,23 +411,23 @@ export default function Home() {
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Population 65+ (%)
-                    <input className={inp} placeholder="e.g. 6.9" inputMode="decimal" value={customPop65} onChange={(e) => setCustomPop65(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.pop_65plus_pct ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 6.9" inputMode="decimal" value={customPop65} onChange={(e) => { clearValidation(); setCustomPop65(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Youth 0-14 (%)
-                    <input className={inp} placeholder="e.g. 25.5" inputMode="decimal" value={customPop014} onChange={(e) => setCustomPop014(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.pop_0_14_pct ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 25.5" inputMode="decimal" value={customPop014} onChange={(e) => { clearValidation(); setCustomPop014(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Urban pop (%)
-                    <input className={inp} placeholder="e.g. 36.0" inputMode="decimal" value={customUrban} onChange={(e) => setCustomUrban(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.urban_pop_pct ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 36.0" inputMode="decimal" value={customUrban} onChange={(e) => { clearValidation(); setCustomUrban(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Life expectancy (yrs)
-                    <input className={inp} placeholder="e.g. 70.8" inputMode="decimal" value={customLifeExp} onChange={(e) => setCustomLifeExp(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.life_expectancy ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 70.8" inputMode="decimal" value={customLifeExp} onChange={(e) => { clearValidation(); setCustomLifeExp(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Internet users (%)
-                    <input className={inp} placeholder="e.g. 55.0" inputMode="decimal" value={customInternet} onChange={(e) => setCustomInternet(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.internet_users_pct ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 55.0" inputMode="decimal" value={customInternet} onChange={(e) => { clearValidation(); setCustomInternet(e.target.value); }} />
                   </label>
                 </div>
               </div>
@@ -404,26 +438,88 @@ export default function Home() {
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Agriculture (% GDP)
-                    <input className={inp} placeholder="e.g. 15.0" inputMode="decimal" value={customAgri} onChange={(e) => setCustomAgri(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.agri_value_added_pct_gdp ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 15.0" inputMode="decimal" value={customAgri} onChange={(e) => { clearValidation(); setCustomAgri(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Industry (% GDP)
-                    <input className={inp} placeholder="e.g. 26.0" inputMode="decimal" value={customIndustry} onChange={(e) => setCustomIndustry(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.industry_value_added_pct_gdp ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 26.0" inputMode="decimal" value={customIndustry} onChange={(e) => { clearValidation(); setCustomIndustry(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Gov effectiveness (-2.5 to 2.5)
-                    <input className={inp} placeholder="e.g. 0.4" inputMode="decimal" value={customGovEff} onChange={(e) => setCustomGovEff(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.gov_effectiveness_wgi ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 0.4" inputMode="decimal" value={customGovEff} onChange={(e) => { clearValidation(); setCustomGovEff(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Rule of law (-2.5 to 2.5)
-                    <input className={inp} placeholder="e.g. 0.1" inputMode="decimal" value={customRuleLaw} onChange={(e) => setCustomRuleLaw(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.rule_of_law_wgi ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. 0.1" inputMode="decimal" value={customRuleLaw} onChange={(e) => { clearValidation(); setCustomRuleLaw(e.target.value); }} />
                   </label>
                   <label className="text-[11px] text-slate-400 space-y-1">
                     Control corruption (-2.5 to 2.5)
-                    <input className={inp} placeholder="e.g. -0.2" inputMode="decimal" value={customCorruption} onChange={(e) => setCustomCorruption(e.target.value)} />
+                    <input className={`${inp} ${fieldErrors.control_corruption_wgi ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`} placeholder="e.g. -0.2" inputMode="decimal" value={customCorruption} onChange={(e) => { clearValidation(); setCustomCorruption(e.target.value); }} />
                   </label>
                 </div>
               </div>
+
+              {/* Collapsed Group 4: Additional Indicators (Remaining 8 Model Features) */}
+              <div className="pt-2 border-t border-white/[0.06]">
+                <button
+                  type="button"
+                  onClick={() => setShowAdditional(!showAdditional)}
+                  aria-expanded={showAdditional}
+                  className="w-full flex flex-wrap items-center justify-between gap-2 py-2 text-left text-xs text-slate-300 hover:text-white transition"
+                >
+                  <span className="inline-flex items-center gap-2 font-semibold">
+                    <ChevronDown className={`w-3.5 h-3.5 text-cyan-300 transition ${showAdditional ? "rotate-180" : ""}`} />
+                    Additional indicators
+                    <span className="font-normal text-slate-400">(8 remaining model features, optional)</span>
+                  </span>
+                  {additionalEnteredCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                      {additionalEnteredCount} modified
+                    </span>
+                  )}
+                </button>
+                {showAdditional && (
+                  <div className="mt-3 space-y-2.5">
+                    <p className="text-[11px] text-slate-400">
+                      Enter GDP in US$ and population in people (automatically converted to log10 for the model). Leave any field blank to keep the country-year&apos;s stored value.
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                      {ADDITIONAL_INDICATOR_FIELDS.map((field) => {
+                        const hasErr = Boolean(fieldErrors[field.inputKey]);
+                        return (
+                          <label key={field.inputKey} className="text-[11px] text-slate-400 space-y-1">
+                            <span>
+                              {field.label} <span className="text-slate-500">({field.unit})</span>
+                            </span>
+                            <input
+                              className={`${inp} ${hasErr ? "border-rose-500/60 ring-1 ring-rose-500/40" : ""}`}
+                              placeholder={field.placeholder}
+                              inputMode="decimal"
+                              aria-label={`${field.label} (${field.unit})`}
+                              value={additional[field.inputKey]}
+                              onChange={(e) => setAdditionalField(field.inputKey, e.target.value)}
+                            />
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {validationErrors.length > 0 && (
+                <div role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200 space-y-1">
+                  <div className="font-semibold flex items-center gap-1.5 text-rose-100">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-rose-300" />
+                    Please fix the following input issues before running:
+                  </div>
+                  <ul className="list-disc pl-5 space-y-0.5">
+                    {validationErrors.map((msg) => (
+                      <li key={msg}>{msg}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -441,16 +537,46 @@ export default function Home() {
 
       {data && (
         <>
-          <div>
-            <h2 className="text-xl font-bold text-white">{data.country}</h2>
-            <p className="text-sm text-slate-400 mt-1">Indicators from {data.feature_year} · learned from {data.training_economies} economies{data.shock ? ` · stress test: ${data.shock}` : ""}</p>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-xl font-bold text-white">{data.country}</h2>
+              {isWhatIf && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  <SlidersHorizontal className="w-3.5 h-3.5" /> What-if scenario
+                </span>
+              )}
+            </div>
+            <p className="text-sm text-slate-400">
+              Indicators from {data.feature_year} · learned from {data.training_economies} economies
+              {isWhatIf ? " · modified what-if simulation" : ""}
+              {data.shock ? ` · stress test: ${data.shock}` : ""}
+            </p>
+            {isWhatIf && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100 space-y-2">
+                <div className="font-semibold text-amber-200">
+                  What-if scenario active — results reflect modified indicator inputs rather than the stored country-year baseline.
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {data.shock && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/30 text-amber-200">
+                      Stress test: {data.shock}
+                    </span>
+                  )}
+                  {overrideEntries.map(([k, v]) => (
+                    <span key={k} className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-amber-400/20 text-slate-200">
+                      {friendly(k)}: <strong className="text-amber-200">{formatOverrideSummary(k, v)}</strong>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-5">
             <KPICard label="Similarity to training economies" value={sim.label} icon={ShieldCheck} accent={sim.accent} sublabel={`Novelty score ${Number(data.applicability?.novelty_score ?? 0).toFixed(2)}`} />
             <KPICard label="Difference from last year" value={toMove == null ? "n/a" : `${toMove.toFixed(1)}%`} icon={GitCompareArrows} accent="blue" sublabel={toMove == null ? "No official history" : "of the budget would move"} />
             <KPICard label="Largest area" value={top ? `${top.rec.toFixed(1)}%` : "-"} icon={PieIcon} accent="cyan" sublabel={top?.name} />
-            <KPICard label="Total budget" value={data.total_budget ? `$${(data.total_budget.used_total_usd / 1e9).toFixed(0)}B` : "-"} icon={Wallet} accent="teal" sublabel={data.total_budget?.source?.startsWith("user") ? "your input" : "model estimate"} />
+            <KPICard label="Total budget" value={data.total_budget?.used_total_usd != null ? `$${(data.total_budget.used_total_usd / 1e9).toFixed(0)}B` : "-"} icon={Wallet} accent="teal" sublabel={data.total_budget?.source?.startsWith("user") ? "your input" : "model estimate"} />
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -517,7 +643,7 @@ export default function Home() {
                 </tbody>
               </table>
             </div>
-            {data.total_budget && <p className="text-xs text-slate-500 mt-4">Total budget used: US$ {(data.total_budget.used_total_usd / 1e9).toFixed(1)} bn ({data.total_budget.source}).</p>}
+            {data.total_budget?.used_total_usd != null && <p className="text-xs text-slate-500 mt-4">Total budget used: US$ {(data.total_budget.used_total_usd / 1e9).toFixed(1)} bn ({data.total_budget.source}).</p>}
           </div>
 
           <ChartCard title={`Main factors: ${sel?.name}`} subtitle="Indicators associated with a higher (blue) or lower (pink) share, in percentage points"
@@ -538,7 +664,34 @@ export default function Home() {
               </BarChart>
             </ResponsiveContainer>
             <label className="mt-4 flex items-center gap-2 text-sm text-slate-400">
-              <input type="checkbox" checked={useLime} onChange={(e) => { setUseLime(e.target.checked); if (e.target.checked) run({ iso3, panel, shock: shock || undefined, year, limeSector: sel?.key, totalBudgetUsd: budget ? Number(budget) : undefined }); }} />
+              <input
+                type="checkbox"
+                checked={useLime}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setUseLime(checked);
+                  if (checked) {
+                    const validated = buildOverridesAndValidate(getAllInputs(), { year, budget });
+                    if (!validated.isValid) {
+                      setValidationErrors(validated.errors);
+                      setFieldErrors(validated.fieldErrors);
+                      setUseLime(false);
+                      return;
+                    }
+                    setValidationErrors([]);
+                    setFieldErrors({});
+                    run({
+                      iso3,
+                      panel,
+                      shock: shock || undefined,
+                      year: validated.year,
+                      overrides: Object.keys(validated.overrides).length ? validated.overrides : undefined,
+                      limeSector: sel?.key,
+                      totalBudgetUsd: validated.totalBudgetUsd,
+                    });
+                  }
+                }}
+              />
               Also show a second opinion (LIME) for this area
             </label>
             {useLime && data.lime && data.lime.sector === sel?.key && (

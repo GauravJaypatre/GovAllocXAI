@@ -32,7 +32,7 @@ for kind, b in bundles.items():
         except Exception as exc:  # noqa: BLE001
             bad[kind].append((e["iso3"], str(exc)[:60]))
             continue
-        (OUT / kind / f"{e['iso3']}.json").write_text(json.dumps(res, separators=(",", ":"), default=float), encoding="utf8")
+        (OUT / kind / f"{e['iso3']}.json").write_text(json.dumps(res, separators=(",", ":"), default=float, allow_nan=False), encoding="utf8")
         ok[kind] += 1
     print(kind, "written", ok[kind], "failed", len(bad[kind]), flush=True)
 json.dump({"written": ok, "failed": bad}, open(OUT / "_build_report.json", "w"), indent=1)
