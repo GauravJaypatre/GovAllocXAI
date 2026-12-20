@@ -11,7 +11,7 @@
 ![Python](https://img.shields.io/badge/python-3.12%20%7C%203.13-3776AB)
 ![React](https://img.shields.io/badge/web-React%20%2B%20FastAPI-61DAFB)
 
-**[Live website](https://govallocxai-xi.vercel.app)** · **[Dataset (Zenodo)](https://doi.org/10.5281/zenodo.24248315)** · **[Dataset (Kaggle)](https://www.kaggle.com/datasets/pranavchaudhari24/govalloc-cofog-government-spending-by-function)** · **[Code archive (Zenodo)](https://doi.org/10.5281/zenodo.24255442)**
+**[Live website](https://govallocxai-ten.vercel.app)** · **[Dataset (Zenodo)](https://doi.org/10.5281/zenodo.24248315)** · **[Dataset (Kaggle)](https://www.kaggle.com/datasets/pranavchaudhari24/govalloc-cofog-government-spending-by-function)** · **[Code archive (Zenodo)](https://doi.org/10.5281/zenodo.24255442)**
 
 *Pranav S. Chaudhari · Aditi H. Joshi · Gaurav M. Jaypatre · Digvijay P. Birajdar*
 Department of Computer Engineering, Pimpri Chinchwad College of Engineering, Pune, India
@@ -99,7 +99,7 @@ The metric is the **total-variation distance (TVD)**: the percentage of the whol
 **Message:** last year's allocation is very hard to beat; peers help most for health and R&D when there is no history; explanations agree mainly on direction.
 
 ## 7. The web tool
-Live at **https://govallocxai-xi.vercel.app**. One input is needed: choose a country.
+Live at **https://govallocxai-ten.vercel.app**. One input is needed: choose a country.
 
 - **Budget Explorer:** reference split (donut and ranked bars), **budget-flow diagram** (total budget to areas to SDGs), difference from last year (when history exists), comparison with the most similar economies, **uncertainty ranges**, the **main factors** (SHAP, optional LIME), and a sortable table with amounts.
 - **SDG View:** how the split maps to the UN Sustainable Development Goals (an illustrative cross-walk).
